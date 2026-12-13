@@ -69,7 +69,7 @@ jobs:
 
           cat > /tmp/glass-api.service <<'UNIT'
           [Unit]
-          Description=Glass FastAPI service
+          Description=glass.ai FastAPI service
           After=network.target
 
           [Service]

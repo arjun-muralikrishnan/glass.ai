@@ -39,10 +39,16 @@ export type BoardPayload = {
   state: Record<string, unknown>;
 };
 
+export interface ViewSummary {
+  view_id: string;
+  prompt: string | null;
+  created_at: string;
+}
+
 function apiBase(): string {
   const base = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "");
   if (!base) {
-    throw new Error("Set NEXT_PUBLIC_API_URL to reach the Glass API.");
+    throw new Error("Set NEXT_PUBLIC_API_URL to reach the glass.ai API.");
   }
   return base;
 }
@@ -168,6 +174,47 @@ export async function loadView(
     throw new Error(`Could not load this view (${response.status}).`);
   }
   return toBoard(body, viewId);
+}
+
+export async function listViews(
+  signal?: AbortSignal,
+): Promise<ViewSummary[]> {
+  const response = await fetch(`${apiBase()}/api/views`, { signal });
+  const body = await readBody(response);
+  if (!response.ok) {
+    throw new Error(`Could not list views (${response.status}).`);
+  }
+  const record = asRecord(body, "a view list");
+  if (!Array.isArray(record.views)) return [];
+  return record.views.flatMap((item): ViewSummary[] => {
+    if (!isRecord(item)) return [];
+    if (typeof item.view_id !== "string") return [];
+    return [{
+      view_id: item.view_id,
+      prompt: typeof item.prompt === "string" ? item.prompt : null,
+      created_at:
+        typeof item.created_at === "string" ? item.created_at : "",
+    }];
+  });
+}
+
+export async function deleteView(
+  viewId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await fetch(
+    `${apiBase()}/api/views/${encodeURIComponent(viewId)}`,
+    { method: "DELETE", signal },
+  );
+  const body = await readBody(response);
+  if (!response.ok) {
+    const record = isRecord(body) ? body : null;
+    throw new Error(
+      typeof record?.detail === "string"
+        ? record.detail
+        : `Could not delete view (${response.status}).`,
+    );
+  }
 }
 
 export async function generateBoard(

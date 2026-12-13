@@ -434,17 +434,7 @@ function normalizeSpec(
     if (Array.isArray(ui.elements)) {
       return flatToTree(ui.elements as FlatElement[]);
     }
-    const elements = ui.elements as Record<
-      string,
-      {
-        type: string;
-        props: Record<string, unknown>;
-        children?: string[];
-        parentKey?: string | null;
-        visible?: unknown;
-        on?: unknown;
-      }
-    >;
+    const elements = ui.elements as Record<string, unknown>;
     const normalized: Record<
       string,
       {
@@ -455,21 +445,70 @@ function normalizeSpec(
         on?: unknown;
       }
     > = {};
-    for (const [key, element] of Object.entries(elements)) {
+
+    const flattenElement = (
+      key: string,
+      element: unknown,
+    ): string => {
+      if (!element || typeof element !== "object" || Array.isArray(element)) {
+        return key;
+      }
+
+      const node = element as Record<string, unknown>;
+      const type = typeof node.type === "string" ? node.type : "Stack";
+      const props =
+        node.props && typeof node.props === "object" && !Array.isArray(node.props)
+          ? node.props as Record<string, unknown>
+          : {};
+      const childKeys: string[] = [];
+
+      if (Array.isArray(node.children)) {
+        node.children.forEach((child, index) => {
+          if (typeof child === "string") {
+            childKeys.push(child);
+            return;
+          }
+          if (child && typeof child === "object" && !Array.isArray(child)) {
+            const childNode = child as Record<string, unknown>;
+            const childType =
+              typeof childNode.type === "string" ? childNode.type : "Stack";
+            let childKey = `${key}_${childType}_${index}`;
+            let suffix = 1;
+            while (normalized[childKey]) {
+              childKey = `${key}_${childType}_${index}_${suffix}`;
+              suffix += 1;
+            }
+            flattenElement(childKey, child);
+            childKeys.push(childKey);
+          }
+        });
+      }
+
       normalized[key] = {
-        type: element.type,
-        props: element.props ?? {},
-        ...(element.children ? { children: element.children } : {}),
-        ...(element.visible !== undefined ? { visible: element.visible } : {}),
-        ...(element.on !== undefined ? { on: element.on } : {}),
+        type,
+        props,
+        ...(childKeys.length ? { children: childKeys } : {}),
+        ...(node.visible !== undefined ? { visible: node.visible } : {}),
+        ...(node.on !== undefined ? { on: node.on } : {}),
       };
+      return key;
+    };
+
+    for (const [key, element] of Object.entries(elements)) {
+      flattenElement(key, element);
     }
     for (const [key, element] of Object.entries(elements)) {
-      if (element.parentKey) {
-        normalized[element.parentKey] ??= normalized[element.parentKey];
-        (normalized[element.parentKey].children ??= []).push(key);
+      if (!element || typeof element !== "object" || Array.isArray(element)) continue;
+      const parentKey = (element as Record<string, unknown>).parentKey;
+      if (
+        typeof parentKey === "string" &&
+        normalized[parentKey] &&
+        normalized[key]
+      ) {
+        (normalized[parentKey].children ??= []).push(key);
       }
     }
+
     return {
       root: typeof ui.root === "string" ? ui.root : Object.keys(normalized)[0] ?? "",
       elements: normalized as Spec["elements"],
@@ -488,9 +527,24 @@ function collectActionNames(
       .filter((name): name is string => typeof name === "string");
   }
   if (typeof ui.elements === "object" && ui.elements !== null) {
-    return Object.values(ui.elements as Record<string, { props?: Record<string, unknown> }>)
-      .map((element) => element.props?.actionName)
-      .filter((name): name is string => typeof name === "string");
+    const actionNames = new Set<string>();
+
+    const collectElement = (element: unknown): void => {
+      if (!element || typeof element !== "object" || Array.isArray(element)) return;
+      const node = element as Record<string, unknown>;
+      if (node.props && typeof node.props === "object" && !Array.isArray(node.props)) {
+        const actionName = (node.props as Record<string, unknown>).actionName;
+        if (typeof actionName === "string") actionNames.add(actionName);
+      }
+      if (Array.isArray(node.children)) {
+        node.children.forEach((child) => {
+          if (typeof child === "object" && child !== null) collectElement(child);
+        });
+      }
+    };
+
+    Object.values(ui.elements).forEach(collectElement);
+    return Array.from(actionNames);
   }
   return [];
 }
@@ -502,7 +556,10 @@ export function Renderer({
 }: {
   ui: Record<string, unknown> | FlatElement[] | Spec | null;
   state: Record<string, unknown>;
-  onAction?: (actionName: string) => void | Promise<void>;
+  onAction?: (
+    actionName: string,
+    payload?: Record<string, unknown>,
+  ) => void | Promise<void>;
 }) {
   const spec = useMemo(() => normalizeSpec(ui), [ui]);
   const actionNames = useMemo(
@@ -514,8 +571,8 @@ export function Renderer({
       Object.fromEntries(
         actionNames.map((name) => [
           name,
-          async () => {
-            await onAction?.(name);
+          async (params: Record<string, unknown>) => {
+            await onAction?.(name, params);
           },
         ]),
       ),
@@ -526,6 +583,7 @@ export function Renderer({
 
   return (
     <JSONUIProvider
+      key={JSON.stringify(state)}
       registry={registry}
       initialState={state}
       handlers={handlers}

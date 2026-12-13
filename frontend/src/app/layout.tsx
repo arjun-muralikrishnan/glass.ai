@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Glass",
+  title: "glass.ai",
   description: "Declarative generative boards for tracking and inspiration.",
 };
 
@@ -28,7 +28,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <Suspense
           fallback={
             <div className="flex min-h-full flex-1 items-center justify-center text-sm text-white/60">
-              Loading Glass…
+              Loading glass.ai…
             </div>
           }
         >

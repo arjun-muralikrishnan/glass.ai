@@ -19,11 +19,13 @@ SERPSTACK_API_KEY = os.getenv("SERPSTACK_API_KEY", "")
 FRONTEND_BASE_URL = os.getenv("FRONTEND_BASE_URL", "http://100.a.b.c:8000")
 DB_PATH = os.getenv("DB_PATH", "glass.db")
 
-app = FastAPI(title="Glass Generative UI Orchestrator")
+app = FastAPI(title="glass.ai Generative UI Orchestrator")
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
         "https://axnmerslrhuq.objectstorage.us-chicago-1.oci.customer-oci.com",
     ],
     allow_methods=["*"],
@@ -175,7 +177,7 @@ def get_tracking_data(category: str = "all") -> dict:
 # Token-Optimized Gemma 4 System Prompt (~380 tokens)
 # ==============================================================================
 GLASS_SYSTEM_PROMPT = """
-You are Glass, a Declarative Generative UI engine. Output ONLY valid JSON matching this schema:
+You are glass.ai, a Declarative Generative UI engine. Output ONLY valid JSON matching this schema:
 {
   "root": "main",
   "elements": {
@@ -198,7 +200,57 @@ STRICT RULES:
    - `FilterTabs`: { "options": string[], "bindPath": string }
    - `ActionButton`: { "label": string, "actionName": "log_habit"|"seed_habits", "payload"?: { "habit_name": string, "category": string } }
 4. Return raw JSON only. No markdown fences or prose.
+5. Match tracker dimensions to the data and use real values:
+   - `HabitCalendar` must use exactly the `"habit_logs"` array returned by `get_tracking_data`.
+   - The calendar must contain exactly 14 entries: one entry for each of the last 14 UTC dates.
+   - `MetricCard.value` must come from actual returned state; never invent counts or rates.
+   - `ProgressBar.value` must be less than or equal to `ProgressBar.max`; use returned `goal_progress` for value and `goal_max` for max when tracking habits.
+   - If a category or unit is requested, label it accurately and use the matching tracker state and dimension.
+   - Never claim a streak, completion rate, count, or goal that is not present in returned state.
+   - When dimensions are unknown, omit the numeric card or progress bar rather than inventing a value.
 """.strip()
+
+TOOLS_SCHEMA = [
+    {
+        "type": "function",
+        "function": {
+            "name": "search_web",
+            "description": "Search the web for inspiration, ideas, or recipes.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Search query.",
+                    },
+                    "num": {
+                        "type": "integer",
+                        "description": "Maximum number of results.",
+                        "default": 8,
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_tracking_data",
+            "description": "Get habit tracking, streak, completion, and calendar data.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "category": {
+                        "type": "string",
+                        "description": "Habit category, or all.",
+                        "default": "all",
+                    },
+                },
+            },
+        },
+    },
+]
 
 # ==============================================================================
 # API Routes
@@ -299,16 +351,53 @@ async def generate_ui(req: GenerateRequest):
 def get_view(view_id: str):
     with sqlite3.connect(DB_PATH) as conn:
         row = conn.execute(
-        "SELECT prompt, ui_json, state_json FROM views WHERE view_id = ?",
+        "SELECT view_id, prompt, ui_json, state_json, created_at FROM views WHERE view_id = ?",
         (view_id,),
         ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="View not found")
         return {
-        "prompt": row[0],
-        "ui": json.loads(row[1]),
-        "state": json.loads(row[2]),
+        "view_id": row[0],
+        "prompt": row[1],
+        "ui": json.loads(row[2]),
+        "state": json.loads(row[3]),
+        "created_at": row[4],
         }
+
+
+@app.get("/api/views")
+def list_views():
+    with sqlite3.connect(DB_PATH) as conn:
+        rows = conn.execute(
+            """
+            SELECT view_id, prompt, created_at
+            FROM views
+            ORDER BY created_at DESC
+            """
+        ).fetchall()
+    return {
+        "views": [
+            {
+                "view_id": row[0],
+                "prompt": row[1],
+                "created_at": row[2],
+            }
+            for row in rows
+        ]
+    }
+
+
+@app.delete("/api/views/{view_id}")
+def delete_view(view_id: str):
+    with sqlite3.connect(DB_PATH) as conn:
+        cursor = conn.execute(
+            "DELETE FROM views WHERE view_id = ?",
+            (view_id,),
+        )
+    if cursor.rowcount == 0:
+        raise HTTPException(status_code=404, detail="View not found")
+    return {"status": "deleted", "view_id": view_id}
+
 
 @app.post("/api/habits/log")
 def log_habit(req: HabitLogRequest):
