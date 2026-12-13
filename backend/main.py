@@ -23,7 +23,9 @@ app = FastAPI(title="Glass Generative UI Orchestrator")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Lock down to your OCI Object Storage URL in production
+    allow_origins=[
+        "https://axnmerslrhuq.objectstorage.us-chicago-1.oci.customer-oci.com",
+    ],
     allow_methods=["*"],
     allow_headers=["*"],
 )

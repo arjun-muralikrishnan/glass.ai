@@ -1,0 +1,99 @@
+name: API Deployment
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "backend/**"
+      - ".github/workflows/api-deployment.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-api:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Create SSH key
+        env:
+          OCI_SSH_PRIVATE_KEY: ${{ secrets.OCI_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.ssh"
+          printf '%s\n' "$OCI_SSH_PRIVATE_KEY" > "$HOME/.ssh/glass_oci"
+          chmod 600 "$HOME/.ssh/glass_oci"
+          ssh-keyscan -H "${{ secrets.OCI_INSTANCE_HOST }}" >> "$HOME/.ssh/known_hosts"
+
+      - name: Package API
+        run: tar -C backend -czf /tmp/glass-api.tar.gz .
+
+      - name: Upload API
+        run: |
+          set -euo pipefail
+          scp -i "$HOME/.ssh/glass_oci" \
+            /tmp/glass-api.tar.gz \
+            "${{ secrets.OCI_SSH_USER }}@${{ secrets.OCI_INSTANCE_HOST }}:/tmp/glass-api.tar.gz"
+
+      - name: Install and start API
+        env:
+          MAC_OLLAMA_URL: ${{ secrets.MAC_OLLAMA_URL }}
+          SERPSTACK_API_KEY: ${{ secrets.SERPSTACK_API_KEY }}
+          OLLAMA_MODEL: ${{ secrets.OLLAMA_MODEL }}
+        run: |
+          set -euo pipefail
+          ssh -i "$HOME/.ssh/glass_oci" \
+            "${{ secrets.OCI_SSH_USER }}@${{ secrets.OCI_INSTANCE_HOST }}" \
+            'bash -s' <<REMOTE
+          set -euo pipefail
+          sudo mkdir -p /opt/glass-api
+          sudo tar -xzf /tmp/glass-api.tar.gz -C /opt/glass-api
+          sudo chown -R "\$USER":"\$USER" /opt/glass-api
+          python3 -m venv /opt/glass-api/.venv
+          /opt/glass-api/.venv/bin/pip install --upgrade pip
+          /opt/glass-api/.venv/bin/pip install -r /opt/glass-api/requirements.txt
+
+          cat > /tmp/glass.env <<ENV
+          MAC_OLLAMA_URL=${MAC_OLLAMA_URL}
+          OLLAMA_MODEL=${OLLAMA_MODEL:-gemma4:12b-mlx}
+          SERPSTACK_API_KEY=${SERPSTACK_API_KEY}
+          FRONTEND_BASE_URL=https://axnmerslrhuq.objectstorage.us-chicago-1.oci.customer-oci.com/n/axnmerslrhuq/b/glass-bucket/o/
+          DB_PATH=/opt/glass-api/glass.db
+          ENV
+          sudo install -m 600 /tmp/glass.env /opt/glass-api/.env
+          rm -f /tmp/glass.env
+
+          cat > /tmp/glass-api.service <<'UNIT'
+          [Unit]
+          Description=Glass FastAPI service
+          After=network.target
+
+          [Service]
+          Type=simple
+          WorkingDirectory=/opt/glass-api
+          EnvironmentFile=/opt/glass-api/.env
+          ExecStart=/opt/glass-api/.venv/bin/uvicorn main:app --host 0.0.0.0 --port 8000
+          Restart=always
+          RestartSec=3
+
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
+          sudo install -m 644 /tmp/glass-api.service /etc/systemd/system/glass-api.service
+          rm -f /tmp/glass-api.service
+          sudo systemctl daemon-reload
+          sudo systemctl enable --now glass-api
+          rm -f /tmp/glass-api.tar.gz
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if curl --fail --silent --show-error http://127.0.0.1:8000/openapi.json >/dev/null; then
+              exit 0
+            fi
+            sleep 3
+          done
+          sudo journalctl -u glass-api --no-pager -n 50
+          exit 1
+          REMOTE

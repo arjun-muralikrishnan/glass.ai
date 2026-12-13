@@ -1,0 +1,61 @@
+name: UI Deployment
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "frontend/**"
+      - "scripts/deploy_oci.sh"
+      - ".github/workflows/ui-deployment.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-ui:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install OCI CLI
+        run: python3 -m pip install --user oci-cli
+
+      - name: Configure OCI CLI
+        env:
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_REGION: ${{ secrets.OCI_REGION }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.oci"
+          printf '%s\n' "$OCI_PRIVATE_KEY" > "$HOME/.oci/oci_api_key.pem"
+          chmod 600 "$HOME/.oci/oci_api_key.pem"
+          cat > "$HOME/.oci/config" <<EOF
+          [DEFAULT]
+          user=$OCI_USER_OCID
+          fingerprint=$OCI_FINGERPRINT
+          tenancy=$OCI_TENANCY_OCID
+          region=$OCI_REGION
+          key_file=$HOME/.oci/oci_api_key.pem
+          EOF
+
+      - name: Build and upload UI
+        env:
+          OCI_NAMESPACE_NAME: ${{ secrets.OCI_NAMESPACE_NAME }}
+          OCI_BUCKET_NAME: ${{ secrets.OCI_BUCKET_NAME }}
+          OCI_OBJECT_PREFIX: ${{ secrets.OCI_OBJECT_PREFIX }}
+          NEXT_PUBLIC_API_URL: ${{ secrets.NEXT_PUBLIC_API_URL }}
+          NEXT_PUBLIC_OCI_BASE_PATH: /n/${{ secrets.OCI_NAMESPACE_NAME }}/b/${{ secrets.OCI_BUCKET_NAME }}/o
+        run: bash scripts/deploy_oci.sh

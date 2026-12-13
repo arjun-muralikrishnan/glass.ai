@@ -2,8 +2,8 @@
 
 set -euo pipefail
 
-OCI_NAMESPACE="${OCI_NAMESPACE_NAME:-${OCI_NAMESPACE:-}}"
-OCI_BUCKET="${OCI_BUCKET_NAME:-${OCI_BUCKET:-}}"
+OCI_NAMESPACE="${OCI_NAMESPACE_NAME:-${OCI_NAMESPACE:-axnmerslrhuq}}"
+OCI_BUCKET="${OCI_BUCKET_NAME:-${OCI_BUCKET:-glass-bucket}}"
 
 if [[ -z "$OCI_NAMESPACE" || -z "$OCI_BUCKET" ]]; then
   echo "Set OCI_NAMESPACE_NAME (or OCI_NAMESPACE) and OCI_BUCKET_NAME (or OCI_BUCKET)." >&2
@@ -15,6 +15,14 @@ if ! command -v oci >/dev/null 2>&1; then
   exit 1
 fi
 
+cd frontend
+
+export NEXT_PUBLIC_OCI_BASE_PATH="${NEXT_PUBLIC_OCI_BASE_PATH:-/n/axnmerslrhuq/b/glass-bucket/o}"
+if [[ -n "${NEXT_PUBLIC_API_URL:-}" ]]; then
+  export NEXT_PUBLIC_API_URL
+fi
+
+npm ci
 npm run build
 
 OCI_OBJECT_PREFIX="${OCI_OBJECT_PREFIX:-}"

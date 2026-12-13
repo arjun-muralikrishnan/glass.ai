@@ -10,15 +10,17 @@
 !/frontend/.yarn/releases
 !/frontend/.yarn/versions
 
+/scripts/
+
 # testing
-/frontend//coverage
+/frontend/coverage
 
 # next.js
-/frontend//.next/
-/frontend//out/
+/frontend/.next/
+/frontend/out/
 
 # production
-/frontend//build
+/frontend/build
 
 # misc
 /frontend/.DS_Store
